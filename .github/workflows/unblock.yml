@@ -1,0 +1,119 @@
+# Unblock step.
+#
+# Runs after merge.yml closes an issue. The closed issue is a prerequisite.
+# It finds the parent issue, the roadmap issue that depends on it.
+# It adds the "ready" label to the parent only when all of these are true:
+# - the parent is open,
+# - the parent is not "held",
+# - the parent is not already "ready",
+# - every sub-issue of the parent is closed.
+# Then it starts the build of the parent on "build/issue-<parent>".
+#
+# Why this workflow starts the build itself: GitHub does not start a workflow for an event
+# that the default GITHUB_TOKEN causes, except workflow_dispatch. So the "ready" label that
+# this workflow adds does not start agent.yml. This workflow dispatches agent.yml instead.
+# The project caller must accept the "issue" workflow_dispatch input (roadmap projects do).
+#
+# Limits:
+# - The sub-issue API gives one parent for each issue. A prerequisite unblocks at most one parent.
+# - Only merge.yml calls this workflow. It runs only when the merge step closed the issue.
+#
+# Idempotent: a parent that is already "ready" is skipped. Running it twice starts one build.
+name: Unblock
+
+on:
+  workflow_call:
+    inputs:
+      issue:
+        description: "Number of the closed issue. Its parent issue becomes ready."
+        type: string
+        required: true
+
+jobs:
+  unblock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: unblock-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ inputs.issue }}
+    steps:
+      - name: Find the parent of the closed issue
+        id: parent
+        run: |
+          set -euo pipefail
+          state="$(gh issue view "$ISSUE" --json state --jq .state)"
+          if [ "$state" != "CLOSED" ]; then
+            echo "Issue #$ISSUE is $state, not closed. Nothing to do."
+            exit 0
+          fi
+          err="$(mktemp)"
+          if parent="$(gh api "repos/$GH_REPO/issues/$ISSUE/parent" --jq .number 2>"$err")"; then
+            echo "parent=$parent" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' "$err"; then
+            echo "Issue #$ISSUE has no parent. Nothing to do."
+          else
+            cat "$err" >&2
+            exit 1
+          fi
+
+      - name: Check that the parent can become ready
+        id: check
+        if: steps.parent.outputs.parent != ''
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+        run: |
+          set -euo pipefail
+          go=true
+          read -r state labels < <(gh issue view "$PARENT" --json state,labels \
+            --jq '[.state, ([.labels[].name] | join(","))] | @tsv' | tr '\t' ' ')
+          if [ "$state" != "OPEN" ]; then
+            echo "Parent #$PARENT is $state. Nothing to do."
+            go=false
+          elif printf '%s\n' "$labels" | tr ',' '\n' | grep -qx held; then
+            echo "Parent #$PARENT is held. It stays held."
+            go=false
+          elif printf '%s\n' "$labels" | tr ',' '\n' | grep -qx ready; then
+            echo "Parent #$PARENT is already ready. Nothing to do."
+            go=false
+          fi
+          if [ "$go" = true ]; then
+            total="$(gh api --paginate "repos/$GH_REPO/issues/$PARENT/sub_issues" --jq '.[].state' | grep -c . || true)"
+            open="$(gh api --paginate "repos/$GH_REPO/issues/$PARENT/sub_issues" --jq '.[].state' | grep -cv '^closed$' || true)"
+            if [ "$total" -eq 0 ] || [ "$open" -gt 0 ]; then
+              echo "Parent #$PARENT has $open open sub-issue(s) of $total. It stays blocked."
+              go=false
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - name: Add the ready label to the parent
+        if: steps.check.outputs.go == 'true'
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+        run: |
+          set -euo pipefail
+          gh issue edit "$PARENT" --add-label ready
+          echo "Added the ready label to issue #$PARENT."
+
+      - name: Start the build of the parent
+        if: steps.check.outputs.go == 'true'
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+        run: |
+          set -euo pipefail
+          branch="build/issue-$PARENT"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "A pull request for $branch is open. The review handles new pushes."
+            exit 0
+          fi
+          if ! gh api "repos/$GH_REPO/git/ref/heads/$branch" > /dev/null 2>&1; then
+            default="$(gh api "repos/$GH_REPO" --jq .default_branch)"
+            sha="$(gh api "repos/$GH_REPO/git/ref/heads/$default" --jq .object.sha)"
+            gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/heads/$branch" -f "sha=$sha" > /dev/null
+          fi
+          echo "Starting the build for issue #$PARENT on $branch"
+          gh workflow run agent.yml --ref "$branch" -f issue="$PARENT"
