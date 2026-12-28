@@ -102,7 +102,7 @@ jobs:
 
   build:
     if: github.event_name == 'workflow_dispatch' && (inputs.spec != '' || inputs.issue != '')
-    uses: leanucci/workflows/.github/workflows/build.yml@v2
+    uses: leanucci/workflows/.github/workflows/build.yml@main
     with:
       spec: ${{ inputs.spec }}
       issue: ${{ inputs.issue }}
@@ -110,14 +110,14 @@ jobs:
 
   review:
     if: github.event_name == 'pull_request' && github.event.action != 'labeled'
-    uses: leanucci/workflows/.github/workflows/review.yml@v2
+    uses: leanucci/workflows/.github/workflows/review.yml@main
     secrets: inherit
 
   fix:
     if: github.event_name == 'pull_request' && github.event.action == 'labeled'
-    uses: leanucci/workflows/.github/workflows/fix.yml@v2
+    uses: leanucci/workflows/.github/workflows/fix.yml@main
     secrets: inherit
 
   merge:
     if: github.event_name == 'pull_request' && github.event.action == 'labeled'
-    uses: leanucci/workflows/.github/workflows/merge.yml@v2
+    uses: leanucci/workflows/.github/workflows/merge.yml@main
