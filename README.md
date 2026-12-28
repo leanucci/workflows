@@ -89,10 +89,4 @@ ln -s /Users/lean/work/workflows/skills/release ~/.claude/skills/release
 
 ## Versions
 
-Projects call `@v1`. To release a change, move the tag:
-
-```
-git tag -f v1 && git push -f origin v1
-```
-
-Use a new major tag (`v2`) for a change that breaks the callers.
+Projects call `@v2`. The tag points to a fixed commit. To release a change that breaks the callers, create a new tag (`v3`) and point the callers at it in a pull request. Do not move a tag that projects use.
