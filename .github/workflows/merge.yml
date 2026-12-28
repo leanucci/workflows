@@ -134,6 +134,6 @@ jobs:
       github.event.label.name == 'review-passed' &&
       startsWith(github.event.pull_request.head.ref, 'build/issue-') &&
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: leanucci/workflows/.github/workflows/unblock.yml@v2
+    uses: leanucci/workflows/.github/workflows/unblock.yml@main
     with:
       issue: ${{ needs.merge.outputs.issue }}
