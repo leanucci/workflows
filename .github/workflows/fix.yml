@@ -22,7 +22,7 @@ on:
         default: leanucci/workflows
       kit_ref:
         type: string
-        default: v1
+        default: v2
     secrets:
       ANTHROPIC_API_KEY:
         required: false

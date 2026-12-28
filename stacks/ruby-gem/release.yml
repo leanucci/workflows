@@ -9,5 +9,5 @@ permissions:
 
 jobs:
   release:
-    uses: leanucci/workflows/.github/workflows/release-ruby-gem.yml@v1
+    uses: leanucci/workflows/.github/workflows/release-ruby-gem.yml@v2
     secrets: inherit
