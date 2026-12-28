@@ -4,6 +4,7 @@
 # Merges the pull request, unless the "needs-human" label is set or the
 # spec asks for human approval. The build agent already added the
 # JOURNAL.md entry, so this workflow only checks and merges.
+# The unblock job runs after the merge job. It calls unblock.yml for the closed issue.
 name: Merge
 
 on:
@@ -17,6 +18,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      issue: ${{ steps.issue.outputs.issue }}
     concurrency:
       group: merge-${{ github.event.pull_request.number }}
       cancel-in-progress: false
@@ -112,3 +115,25 @@ jobs:
               fi
               ;;
           esac
+
+      - name: Name the issue for the unblock job
+        id: issue
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          case "$BRANCH" in
+            build/issue-*) echo "issue=${BRANCH#build/issue-}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "issue=" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  # Runs after the merge job. The close step sends no event that starts another workflow,
+  # because GITHUB_TOKEN caused it. So this job calls the unblock step directly.
+  unblock:
+    needs: merge
+    if: >-
+      github.event.label.name == 'review-passed' &&
+      startsWith(github.event.pull_request.head.ref, 'build/issue-') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: leanucci/workflows/.github/workflows/unblock.yml@v2
+    with:
+      issue: ${{ needs.merge.outputs.issue }}
